@@ -160,9 +160,9 @@
 
   /* ---------- En-tête co-brandé ---------- */
   function brandbar(session) {
-    const org = session && session.organizer_logo ? `<img class="org" src="${esc(session.organizer_logo)}" alt="${esc(session.organizer_name || "Organisateur")}">` : "";
-    return `<header class="brandbar"><img class="perfia" src="/assets/logos/perfia-sombre.svg" alt="PerfIA" width="36" height="36">` +
-      `<div class="partners"><img src="/assets/logos/logo-kosmio.svg" alt="Kosmio" height="22"><span class="x" aria-hidden="true">✕</span><img class="xylo" src="/assets/logos/xylofutur.png" alt="Xylofutur" height="26">${org}</div></header>`;
+    const org = session && session.organizer_logo ? `<img class="org" src="${esc(session.organizer_logo)}" alt="${esc(session.organizer_name || "Organisateur")}" loading="lazy">` : "";
+    return `<header class="brandbar"><img class="perfia" src="/assets/logos/perfia-sombre.svg" alt="PerfIA" width="36" height="36" loading="eager">` +
+      `<div class="partners"><img src="/assets/logos/logo-kosmio.svg" alt="Kosmio" height="22" loading="eager"><span class="x" aria-hidden="true">✕</span><img class="xylo" src="/assets/logos/xylofutur.png" alt="Xylofutur" height="26" loading="eager">${org}</div></header>`;
   }
 
   window.PerfiaUI = { esc, typo, $, $$, api, loadRef, store, icon, stage, gauge, matrix, qr, fmtDate, brandbar };

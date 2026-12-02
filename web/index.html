@@ -16,6 +16,11 @@
 <script src="/js/scoring.js" defer></script>
 <script src="/js/ui.js" defer></script>
 <script src="/js/app.js" defer></script>
+<script>
+if ("serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+</script>
 </head>
 <body class="dark">
 <a class="skip" href="#main">Aller au contenu</a>

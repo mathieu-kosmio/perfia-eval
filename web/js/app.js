@@ -12,14 +12,14 @@
   const { esc, icon, stage, gauge } = U;
   const main = document.getElementById("main");
 
-  const LABELS = { vous: "Vous", maturite: "Maturité", cas: "Cas", priorite: "Priorité", roadmap: "Feuille de route" };
+  const LABELS = { vous: "Vous", maturite: "Niveau", cas: "Cas", priorite: "Priorités", roadmap: "Feuille de route" };
   const EMAIL_RE = /^[^\s@<>()",;:]+@[^\s@<>()",;:]+\.[A-Za-z]{2,}$/;
 
   const params = new URLSearchParams(location.search);
   const st = {
     ref: null, session: null, notice: "", code: (params.get("s") || "").toLowerCase(),
     step: "accueil", flow: params.get("v") === "court" ? "court" : "complet", identityPos: "debut",
-    a: freshAnswers(), errors: {}, mIdx: 0, openFamilies: {}, details: {},
+    a: freshAnswers(), errors: {}, mIdx: 0, activeTab: 0, details: {},
     startedAt: 0, token: "", result: null, sending: false, pending: null,
   };
 
@@ -99,7 +99,9 @@
 
   function stepper() {
     const list = steps(), cur = list.indexOf(st.step);
-    return `<ol class="stepper" aria-label="Progression">${list.map((s, i) => {
+    const pct = Math.round((cur / (list.length - 1)) * 100);
+    return `<div class="progress-track" aria-hidden="true"><div class="progress-bar" style="width:${pct}%"></div></div>
+      <ol class="stepper" aria-label="Progression : ${cur + 1} sur ${list.length} étapes">${list.map((s, i) => {
       const cls = i < cur ? "done" : i === cur ? "current" : "";
       return `<li class="${cls}" ${i === cur ? 'aria-current="step"' : ""}><span class="dot">${i < cur ? icon("check") : i + 1}</span>${LABELS[s]}<span class="sr-only">${i < cur ? " (fait)" : ""}</span></li>`;
     }).join("")}</ol>`;
@@ -154,23 +156,25 @@
   function viewYou() {
     const ref = st.ref, full = st.flow === "complet", last = st.identityPos === "fin";
     const partner = st.session && st.session.partner_consent_label;
-    return `${head(last ? "Recevez votre feuille de route" : "Faisons connaissance !", last ? "Où vous l'envoyer, et à quel nom ?" : "Quelques informations pour personnaliser votre feuille de route")}
+    return `${head(last ? "Où vous envoyer votre feuille de route ?" : "Qui êtes-vous ?", last ? "Votre e-mail et votre nom pour recevoir le rapport" : "Quelques infos pour personnaliser vos conseils")}
       ${st.errors._global ? `<p class="notice warn">${esc(st.errors._global)}</p>` : ""}
       <form class="card" novalidate onsubmit="return false">
-        ${text("firstname", "Prénom", true, "text", "given-name")}
-        ${text("lastname", "Nom", full, "text", "family-name")}
-        ${text("company", "Entreprise", true, "text", "organization")}
-        ${select("role", "Fonction", ref.fonctions, full)}
-        ${text("email", "E-mail professionnel", true, "email", "email")}
-        ${select("maillon", "Votre maillon dans la filière", ref.maillons, true)}
-        ${select("size", "Effectif de l'entreprise", ref.effectifs, full)}
-        ${full ? text("phone", "Téléphone (facultatif)", false, "tel", "tel") : ""}
+        <div class="form-grid">
+          <div class="full">${text("firstname", "Prénom", true, "text", "given-name")}</div>
+          ${full ? `<div class="full">${text("lastname", "Nom", true, "text", "family-name")}</div>` : ""}
+          <div class="full">${text("company", "Entreprise", true, "text", "organization")}</div>
+          <div>${select("maillon", "Votre maillon", ref.maillons, true)}</div>
+          ${full ? `<div>${select("role", "Fonction", ref.fonctions, true)}</div>` : ""}
+          <div class="full">${text("email", "E-mail professionnel", true, "email", "email")}</div>
+          ${full ? `<div>${select("size", "Effectif", ref.effectifs, true)}</div>` : ""}
+          ${full ? `<div>${text("phone", "Téléphone (facultatif)", false, "tel", "tel")}</div>` : ""}
+        </div>
         <div class="honeypot" aria-hidden="true"><label>Site web <input tabindex="-1" autocomplete="off" data-field="website" value=""></label></div>
         <hr class="sep">
-        ${consent("consent_processing", "J'accepte que Kosmio traite ces informations pour établir et m'envoyer ma feuille de route.", true)}
-        ${consent("consent_contact", "J'accepte d'être recontacté par Kosmio au sujet de l'accompagnement PerfIA.")}
+        ${consent("consent_processing", "Oui, envoyez-moi ma feuille de route par e-mail.", true)}
+        ${consent("consent_contact", "Kosmio peut me recontacter pour un accompagnement PerfIA.")}
         ${partner ? consent("consent_partner", partner) : ""}
-        ${consent("consent_news", "Je souhaite recevoir les invitations aux webinaires et ateliers PerfIA.")}
+        ${consent("consent_news", "Je veux recevoir les invitations aux webinaires et ateliers PerfIA.")}
         <p class="small muted flush"><a href="/donnees.html" target="_blank" rel="noopener">Comment sont utilisées mes données</a></p>
       </form>
       ${nav(last ? "Voir ma feuille de route" : "Suivant", { noPrev: steps()[0] === "vous" })}`;
@@ -190,9 +194,7 @@
   }
 
   /* ---------- Maturité : un axe par écran, puis la question éclair ---------- */
-  // Écrans 0 à 2 : les axes ; écran 3 : la question éclair. Un toucher sur un niveau passe à l'écran suivant.
-  const ADVANCE_MS = 320;
-  let advanceTimer = 0;
+  // Écrans 0 à 2 : les axes ; écran 3 : la question éclair. L'utilisateur avance manuellement (pas d'auto-advance).
   const mCount = () => st.ref.axes.length + 1;
   const firstMissingAxis = () => { const i = st.ref.axes.findIndex((ax) => !st.a.levels[ax.code]); return i < 0 ? st.ref.axes.length : i; };
 
@@ -227,12 +229,9 @@
   }
 
   function chooseLevel(axis, value) {
+    // Sélection simple : on enregistre, on rafraîchit, l'utilisateur avance avec le bouton Suivant.
     st.a.levels[axis] = value;
     save(); render(false);
-    clearTimeout(advanceTimer);
-    const at = st.mIdx;
-    // Une courte pause pour voir son choix, puis l'écran suivant (y compris quand on corrige un axe déjà rempli).
-    advanceTimer = setTimeout(() => { if (st.step === "maturite" && st.mIdx === at) { st.mIdx = at + 1; save(); render(true); } }, ADVANCE_MS);
   }
 
   /* ---------- Cas d'usage ---------- */
@@ -252,19 +251,20 @@
   }
   function viewCases() {
     const fams = families();
-    if (!Object.keys(st.openFamilies).length && fams.length) fams.forEach((f) => { if (f.open) st.openFamilies[f.code] = true; });
+    // Onglet actif : le premier avec des cas sélectionnés, sinon le premier onglet (ouvert par défaut).
+    const activeIdx = Math.max(0, fams.findIndex((f) => f.cases.some((c) => st.a.cases[c])));
+    if (!st.activeTab) st.activeTab = activeIdx;
+    st.activeTab = Math.min(st.activeTab, fams.length - 1);
     const n = selectedCount();
-    const body = st.flow === "court"
-      ? `<div class="family" data-open="true"><div class="family-body">${fams[0].cases.map(caseItem).join("")}</div></div>`
-      : fams.map((f) => {
-        const open = !!st.openFamilies[f.code], k = f.cases.filter((c) => st.a.cases[c]).length;
-        return `<section class="family" data-open="${open}">
-          <button type="button" class="family-head" data-action="family" data-family="${f.code}" data-key="fam-${f.code}" aria-expanded="${open}" aria-label="${esc(f.label)} : ${k} sur ${f.cases.length} sélectionné${k > 1 ? "s" : ""}"><span class="axis-icon">${icon(f.icon)}</span><span class="t"><b>${esc(f.label)}</b><span>${k} / ${f.cases.length} sélectionné${k > 1 ? "s" : ""}</span></span><span class="chev">${icon("chevron")}</span></button>
-          ${open ? `<div class="family-body">${f.cases.map(caseItem).join("")}</div>` : ""}</section>`;
-      }).join("");
-    return `${head("Quels cas d'usage vous parlent ?", "Cochez ceux que vous voudriez mettre en place, ou que vous utilisez déjà")}
+    const tabs = fams.map((f, i) => {
+      const k = f.cases.filter((c) => st.a.cases[c]).length;
+      return `<button type="button" role="tab" id="tab-${f.code}" aria-selected="${i === st.activeTab}" aria-controls="panel-${f.code}" data-action="tab" data-idx="${i}" data-key="tab-${i}">${icon(f.icon)}${esc(f.label)}${k ? `<span class="cnt">${k}</span>` : ""}</button>`;
+    }).join("");
+    const panels = fams.map((f, i) => `<div class="tab-panel" role="tabpanel" id="panel-${f.code}" aria-labelledby="tab-${f.code}" aria-hidden="${i !== st.activeTab}" data-open="${i === st.activeTab}">${f.cases.map(caseItem).join("")}</div>`).join("");
+    return `${head("Quels cas d'usage vous parlent ?", "Cochez ceux que vous aimeriez tester ou que vous utilisez déjà")}
       <p class="counter" aria-live="polite"><span><b>${n}</b> cas sélectionné${n > 1 ? "s" : ""}</span></p>
-      ${body}
+      <div class="tabs" role="tablist" aria-label="Familles de cas d'usage">${tabs}</div>
+      ${panels}
       <div class="field mt-l"><label for="f-free_text">Une tâche qui vous coûte du temps et qui n'est pas dans la liste ? <span class="muted small">(facultatif)</span></label>
       <textarea id="f-free_text" data-field="free_text" data-key="f-free_text" maxlength="280">${esc(st.a.free_text)}</textarea></div>
       ${nav(n ? "Suivant" : "Passer cette étape")}`;
@@ -279,8 +279,8 @@
         <div class="stars" role="radiogroup" aria-labelledby="pr-${code}">${[1, 2, 3, 4, 5].map((i) => `<button type="button" role="radio" class="${p >= i ? "on" : ""}" aria-checked="${p === i}" aria-label="${i} sur 5" data-action="star" data-code="${code}" data-n="${i}" data-key="st-${code}-${i}">${icon(p >= i ? "starFill" : "star")}</button>`).join("")}
         <span class="val">${p ? `${p}/5` : "–"}</span></div></div>`;
     }).join("");
-    return `${head("Priorisez vos cas d'usage", "Donnez une note de 1 (faible) à 5 (fort) selon le bénéfice attendu")}<section class="card group">${rows}</section>
-      <p class="muted small">Sans note, un cas compte pour 3.</p>${nav("Suivant")}`;
+    return `${head("Classez vos cas par priorité", "Notez de 1 (peu utile) à 5 (indispensable) ce que vous aimeriez faire")}<section class="card group">${rows}</section>
+      <p class="muted small">Sans note, un cas compte pour 3.</p>${nav("Voir ma feuille de route")}`;
   }
 
   /* ---------- Feuille de route ---------- */
@@ -304,7 +304,7 @@
       <section class="card quad-list">${quads}</section>` : `<section class="card"><p>Vous n'avez pas choisi de cas d'usage à mettre en place : la feuille de route se concentre sur vos prochaines étapes.</p></section>`;
     const acquis = r.acquis.length ? `<section class="card"><h3 class="card-title">Déjà en place</h3>${r.acquis.map((c) => `<span class="tag">${esc(c.label)}</span>`).join("")}</section>` : "";
     const vig = r.vigilances.length ? `<section class="card"><h3 class="card-title">Points de vigilance</h3><ul>${r.vigilances.map((v) => `<li>${esc(v)}</li>`).join("")}</ul></section>` : "";
-    return `${head("Vos prochaines étapes", "Adaptées à votre maturité")}${banner}${axes}
+    return `${head("Vos prochaines étapes", "Conçues à partir de vos réponses")}${banner}${axes}
       ${r.cases.length ? `${head2("Analyse de vos cas d'usage", "Par type, avec une note d'effort de mise en œuvre sur 5")}${byType}` : ""}
       ${matrix}${acquis}${vig}
       ${nav("Terminer : voir ma feuille de route", { action: "finish", disabled: st.sending })}`;
@@ -395,12 +395,12 @@
   }
 
   /* ---------- Navigation ---------- */
-  function go(step) { clearTimeout(advanceTimer); st.step = step; st.errors = {}; save(); render(true); }
+  function go(step) { st.step = step; st.errors = {}; save(); render(true); }
   function next() {
     const list = steps(), i = list.indexOf(st.step);
     if (st.step === "maturite" && st.mIdx < st.ref.axes.length) {
       if (!st.a.levels[st.ref.axes[st.mIdx].code]) return;
-      clearTimeout(advanceTimer); st.mIdx += 1; save(); render(true); return;
+      st.mIdx += 1; save(); render(true); return;
     }
     if (st.step === "vous") {
       st.errors = checkYou();
@@ -418,7 +418,7 @@
     go(target);
   }
   function prev() {
-    if (st.step === "maturite" && st.mIdx > 0) { clearTimeout(advanceTimer); st.mIdx -= 1; save(); render(true); return; }
+    if (st.step === "maturite" && st.mIdx > 0) { st.mIdx -= 1; save(); render(true); return; }
     const list = steps(), i = list.indexOf(st.step);
     let target = list[i - 1];
     if (target === "priorite" && !wanted().length) target = list[i - 2];
@@ -437,14 +437,14 @@
       case "restart": {
         U.store.del(storeKey());
         const keep = st.session ? st.session.default_maillon || "" : "";
-        st.a = freshAnswers(); st.a.maillon = keep; st.token = ""; st.result = null; st.pending = null; st.openFamilies = {}; st.details = {};
+        st.a = freshAnswers(); st.a.maillon = keep; st.token = ""; st.result = null; st.pending = null; st.activeTab = 0; st.details = {};
         st.startedAt = Date.now(); st.mIdx = 0; go(steps()[0]); break;
       }
       case "next": next(); break;
       case "prev": prev(); break;
       case "level": chooseLevel(b.getAttribute("data-axis"), Number(b.getAttribute("data-n"))); break;
       case "pulse": a.pulse = a.pulse === Number(b.getAttribute("data-n")) ? null : Number(b.getAttribute("data-n")); save(); render(false); break;
-      case "family": { const f = b.getAttribute("data-family"); st.openFamilies[f] = !st.openFamilies[f]; render(false); break; }
+      case "tab": { st.activeTab = Number(b.getAttribute("data-idx")); render(false); break; }
       case "case":
         if (a.cases[code]) { delete a.cases[code]; a.order = a.order.filter((c) => c !== code); }
         else { a.cases[code] = { state: "veut", priority: null }; a.order.push(code); }
@@ -468,7 +468,7 @@
       const allowed = SC.allowedCodes(st.ref, st.a.maillon, st.flow);
       st.a.order = st.a.order.filter((c) => allowed[c]);
       Object.keys(st.a.cases).forEach((c) => { if (!allowed[c]) delete st.a.cases[c]; });
-      st.openFamilies = {};
+      st.activeTab = 0;
     }
     if (st.errors[name]) {
       // On retire l'erreur sur place, sans tout redessiner : le focus reste où l'utilisateur l'a mis.
